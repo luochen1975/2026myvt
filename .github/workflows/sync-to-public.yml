@@ -22,8 +22,18 @@ jobs:
             "https://x-access-token:${TOKEN}@github.com/luochen1975/mytv.git" /tmp/mytv
 
           mkdir -p source/output
-          cp -r /tmp/mytv/output/. source/output/
-          ls -la source/output/
+
+          # 兼容：output 可能不存在或为空
+          if [ -d /tmp/mytv/output ] && [ "$(ls -A /tmp/mytv/output 2>/dev/null)" ]; then
+            cp -r /tmp/mytv/output/. source/output/
+            echo "✅ 已复制 output/"
+            ls -la source/output/
+          else
+            echo "⚠️ 源仓库没有 output/ 或为空，跳过复制"
+            echo "请先在 mytv 仓库跑完更新并提交 output，再同步"
+            # 不直接失败：写一个占位说明，避免后续 git 空提交也报错难查
+            echo "# output not ready" > source/output/README.md
+          fi
 
       - name: Push to public repo
         env:
