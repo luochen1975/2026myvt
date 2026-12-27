@@ -18,7 +18,8 @@ time.tzset()
 
 from config.settings import *
 from core.parser import SourceLoader
-from core.merger import ChannelMerger, auto_group_by_name
+from core.merger import ChannelMerger
+from core.name_rules import apply_name_rules, fallback_group_by_keywords
 from core.speed_tester import SpeedTester
 from core.exporter import M3UExporter, TXTExporter, LogExporter
 from utils.cache import SpeedCache
@@ -457,29 +458,45 @@ def main():
     # ========== 6. 分组与导出 ==========
     log.info("[6/6] 分组与导出...")
 
-    grouped = auto_group_by_name(limited)
+    # 再应用一次名称规则（解析阶段已跑过，这里兜底）
+    limited = apply_name_rules(limited)
+
+    # 对仍无 group 的频道做关键词兜底分组
+    limited = fallback_group_by_keywords(limited)
+
+    # 按 group 聚合
+    groups = OrderedDict()
+    for ch in limited:
+        g = ch.group or "其他"
+        if g not in groups:
+            groups[g] = []
+        groups[g].append(ch)
 
     final_groups = OrderedDict()
-    for group_name, sub_groups in grouped.items():
-        all_chs = []
-        for chs in sub_groups.values():
-            all_chs.extend(chs)
-
-        if not all_chs:
+    for group_name, channels in groups.items():
+        if not channels:
             continue
 
-        seen = set()
+        # URL 去重（保留速度更快的）
+        seen = {}
         unique = []
-        for ch in all_chs:
+        for ch in channels:
             if ch.url not in seen:
-                seen.add(ch.url)
+                seen[ch.url] = ch
                 unique.append(ch)
+            else:
+                existing = seen[ch.url]
+                if (ch.speed or 0) > (existing.speed or 0):
+                    unique.remove(existing)
+                    seen[ch.url] = ch
+                    unique.append(ch)
 
+        # 组内数量限制（移动源全保留）
         limited_group = merger.limit_by_group(unique)
 
         def sort_key(ch):
             is_mc = ch.url.strip().lower().startswith(("udp://", "rtp://", "rtsp://"))
-            speed = ch.speed if ch.speed is not None else 999999
+            speed = ch.speed if ch.speed is not None else -1
             return (-int(is_mc), -speed)
 
         limited_group.sort(key=sort_key)
@@ -488,6 +505,11 @@ def main():
         final_groups[group_name]["全部"] = limited_group
 
     final_groups = normalize_isp_group_names(final_groups)
+
+    log.info(f"  共 {len(final_groups)} 个分组")
+    for gname, subs in final_groups.items():
+        total = sum(len(chs) for chs in subs.values())
+        log.info(f"    - {gname}: {total} 个")
 
     log.info("  导出结果...")
     TXTExporter.export_by_template(final_groups, str(OUTPUT_DIR / "result.txt"))
@@ -508,6 +530,7 @@ def main():
     elapsed = time.time() - start_time
     log.info(f"处理完成，耗时: {elapsed:.1f}秒")
     log.info("=" * 50)
+
 
 
 if __name__ == "__main__":
