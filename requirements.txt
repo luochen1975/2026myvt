@@ -1,2 +1,4 @@
 aiohttp>=3.9.0
 requests>=2.31.0
+# PyYAML 可选：当前用自写简化解析器，不强制依赖
+# PyYAML>=6.0
